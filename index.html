@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Rack Monitoring</title>
+<style>
+  :root{
+    --bg:#e9ece7; --panel:#f8f9f6; --ink:#1c2428; --mute:#66727a; --line:#cfd5cf;
+    --accent:#0f6b6b; --warn:#c2410c; --ok:#2f7d3a; --slot:#dfe4de; color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#14191b; --panel:#1d2427; --ink:#e7ece8; --mute:#93a0a6; --line:#2d373b;
+      --accent:#4fb3b3; --warn:#f08a5d; --ok:#6fcf7a; --slot:#2a3438; color-scheme: dark; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",system-ui,sans-serif;line-height:1.45}
+  header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 24px;border-bottom:1px solid var(--line)}
+  h1{font-size:24px;margin:0;font-weight:650}
+  .wrap{max-width:1280px;margin:0 auto;padding:20px 24px;display:grid;gap:20px}
+  .status{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+  .cols{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px}
+  @media (max-width:900px){.status,.cols{grid-template-columns:1fr}}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:18px}
+  h2{font-size:15px;margin:0 0 10px;font-weight:650;color:var(--mute)}
+  .big{font-size:26px;font-weight:600;display:flex;align-items:center;gap:10px}
+  .dot{width:12px;height:12px;border-radius:50%;background:var(--mute);flex:none}
+  .good .dot{background:var(--ok)} .bad .dot{background:var(--warn)}
+  .good{color:var(--ok)} .bad{color:var(--warn)}
+  .sub{font-size:13px;color:var(--mute);margin-top:4px}
+  .cam{position:relative;background:#0b0f10;border-radius:4px;aspect-ratio:16/9;overflow:hidden}
+  .cam video{width:100%;height:100%;object-fit:cover;display:block}
+  .cam .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;color:#aab6bb;font-size:14px}
+  .cam .stamp{position:absolute;left:10px;bottom:10px;background:rgba(0,0,0,.6);color:#fff;padding:3px 9px;border-radius:3px;font-size:13px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
+  button,select,input{font:inherit;padding:8px 14px;border-radius:4px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+  button{cursor:pointer} select{cursor:pointer}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.tare{background:var(--warn);border-color:var(--warn);color:#fff}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  input[type=number]{width:70px;padding:6px 8px}
+  .weight{font-size:56px;font-weight:300;letter-spacing:-1px;line-height:1}
+  .weight small{font-size:22px;color:var(--mute);margin-left:6px}
+  .slots{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;margin:16px 0}
+  .slot{height:56px;border-radius:3px;background:var(--slot);border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--mute)}
+  .slot.full{background:var(--accent);border:1px solid var(--accent);color:#fff}
+  .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+  .stat b{display:block;font-size:30px;font-weight:600}
+  .stat span{font-size:13px;color:var(--mute)}
+  .low b{color:var(--warn)}
+  .bar{height:12px;background:var(--slot);border-radius:6px;overflow:hidden;margin-top:6px}
+  .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s}
+  table{width:100%;border-collapse:collapse;font-size:15px}
+  th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}
+  th{color:var(--mute);font-weight:600;font-size:13px}
+  tr.active td{background:var(--slot);font-weight:600}
+  .overflow{overflow-x:auto}
+  .info{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-top:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Smart Rack Monitoring</h1>
+  <span id="clock" style="color:var(--mute)">--:--:--</span>
+</header>
+
+<div class="wrap">
+
+  <!-- Status ESP32, pembacaan stabil, delay -->
+  <div class="status">
+    <section><h2>Status ESP32</h2>
+      <div class="big bad" id="espBox"><span class="dot"></span><span id="espText">Offline</span></div>
+      <div class="sub" id="espSub">Menunggu data...</div></section>
+    <section><h2>Pembacaan berat</h2>
+      <div class="big bad" id="stabBox"><span class="dot"></span><span id="stabText">-</span></div>
+      <div class="sub">Stabil = berat tidak bergoyang</div></section>
+    <section><h2>Delay data ke dashboard</h2>
+      <div class="big bad" id="delayBox"><span class="dot"></span><span id="delayText">-</span></div>
+      <div class="sub" id="delaySub"></div></section>
+  </div>
+
+  <div class="cols">
+    <!-- Webcam -->
+    <section>
+      <h2>Webcam rak (verifikasi real time)</h2>
+      <div class="cam">
+        <video id="video" autoplay playsinline muted></video>
+        <div class="msg" id="camMsg">Kamera belum menyala. Klik “Nyalakan kamera”, lalu pilih Allow / Izinkan di pop-up browser.</div>
+        <div class="stamp" id="stamp" hidden></div>
+      </div>
+      <div class="row">
+        <button class="primary" id="btnCam">Nyalakan kamera</button>
+        <select id="camSelect" aria-label="Pilih kamera"></select>
+        <button id="btnSnap" disabled>Simpan foto</button>
+      </div>
+    </section>
+
+    <!-- Stok -->
+    <section>
+      <h2>Stok rak saat ini</h2>
+      <div class="weight"><span id="weightKg">0.000</span><small>kg</small></div>
+      <div class="sub" id="weightG">0 g</div>
+      <div class="slots" id="slots"></div>
+      <div class="stats">
+        <div class="stat" id="stStock"><b id="stock">0</b><span>Stok saat ini (unit)</span></div>
+        <div class="stat"><b id="cap">4</b><span>Kapasitas maksimal (unit)</span></div>
+        <div class="stat"><b id="sisa">0</b>
+          <span>Sisa stok jika diambil <input type="number" id="takeN" min="1" max="99" value="1"> unit</span></div>
+        <div class="stat"><b id="util">0%</b><span>Utilisasi rak</span>
+          <div class="bar"><i id="utilBar"></i></div></div>
+      </div>
+      <div class="row">
+        <select id="product" aria-label="Produk di rak"></select>
+        <button class="tare" id="btnTare">Tare rak kosong</button>
+      </div>
+      <div class="sub" id="note"></div>
+    </section>
+  </div>
+
+  <!-- Data barang & rak -->
+  <section>
+    <h2>Data barang</h2>
+    <div class="overflow"><table>
+      <thead><tr><th>Barang</th><th>Berat per unit (kg)</th><th>Berat per unit (g)</th><th>Kapasitas maks</th><th>Di rak</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table></div>
+    <div class="info">
+      <div class="stat"><b style="font-size:20px" id="rackSize"></b><span>Ukuran rak yang dipakai</span></div>
+      <div class="stat"><b style="font-size:20px">Loadcell 10 kg + HX711</b><span>Sensor berat</span></div>
+    </div>
+  </section>
+</div>
+
+<script>
+/* ===================== PENGATURAN (boleh diubah di Notepad) ===================== */
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwUTF7OxgjwbAlOHre_Sk9s6uD-T-LgoYTwoEJ1Qy9eFrEmvC_EKBFj-3UIAg7iqnADhQ/exec 
+";   // URL Apps Script berakhiran /exec
+const RACK_SIZE = "300 x 150 x 138 mm";   // panjang x lebar x tinggi
+const DELAY_TOLERANSI_DETIK = 6;                      // batas delay yang masih dianggap normal
+const POLL_MS = 1500;                                 // dashboard cek data tiap 1,5 detik
+/* =============================================================================== */
+
+const PRODUCTS = {
+  pop_mie:      { label:'Pop Mie 38 g',            unit:45.61,  max:4 },
+  saus_belibis: { label:'Saus Belibis 135 ml',     unit:139.45, max:4 },
+  wadah_kanebo: { label:'Wadah Kanebo Pion Star',  unit:71.28,  max:4 }
+};
+const $ = id => document.getElementById(id);
+const fmt = (n, d) => n.toFixed(d).replace('.', ',');
+let last = { productKey:'pop_mie', stock:0 };
+
+$('rackSize').textContent = RACK_SIZE;
+$('product').innerHTML = Object.entries(PRODUCTS).map(([k,p]) => `<option value="${k}">${p.label}</option>`).join('');
+
+function setBox(id, ok, text){ $(id).className = 'big ' + (ok ? 'good' : 'bad'); }
+
+function render(s){
+  last = s;
+  const p = PRODUCTS[s.productKey] || PRODUCTS.pop_mie;
+  const online = s.ageMs !== null && s.ageMs < 10000;
+
+  // ESP32 & kestabilan
+  setBox('espBox', online); $('espText').textContent = online ? 'Terhubung' : 'Offline';
+  $('espSub').textContent = online ? 'Data terakhir ' + fmt(s.ageMs/1000,1) + ' detik lalu' : 'Cek WiFi ESP32 / URL Apps Script';
+  setBox('stabBox', online && s.isStable);
+  $('stabText').textContent = !online ? '-' : (s.isStable ? 'Stabil' : 'Berubah / belum stabil');
+
+  // Delay
+  const okDelay = online && s.delayMs/1000 <= DELAY_TOLERANSI_DETIK;
+  setBox('delayBox', okDelay);
+  $('delayText').textContent = online ? fmt(s.delayMs/1000,1) + ' detik' : '-';
+  $('delaySub').textContent = online
+    ? (okDelay ? 'Normal' : 'Lambat') + ' (toleransi ' + DELAY_TOLERANSI_DETIK + ' detik)'
+    : 'Toleransi ' + DELAY_TOLERANSI_DETIK + ' detik';
+
+  // Berat & stok
+  $('weightKg').textContent = fmt(s.weight/1000, 3);
+  $('weightG').textContent = fmt(s.weight, 1) + ' g';
+  $('stock').textContent = s.stock;
+  $('cap').textContent = p.max;
+  $('stStock').classList.toggle('low', s.stock <= 1);
+  $('slots').innerHTML = Array.from({length:p.max}, (_,i) =>
+    `<div class="slot ${i < s.stock ? 'full':''}">${i < s.stock ? 'Terisi':'Kosong'}</div>`).join('');
+  const util = Math.round(s.stock / p.max * 100);
+  $('util').textContent = util + '%'; $('utilBar').style.width = util + '%';
+  updateSisa();
+  if (document.activeElement !== $('product')) $('product').value = s.productKey;
+  $('note').textContent = 'Perkiraan: ' + fmt(s.weight,1) + ' g ÷ ' + fmt(p.unit,2) + ' g = ' + fmt(s.weight/p.unit,2) + ' unit';
+
+  // Tabel barang
+  $('tbody').innerHTML = Object.entries(PRODUCTS).map(([k,x]) =>
+    `<tr class="${k === s.productKey ? 'active':''}"><td>${x.label}</td><td>${fmt(x.unit/1000,4)} kg</td>
+     <td>${fmt(x.unit,2)} g</td><td>${x.max} unit</td><td>${k === s.productKey ? 'Ya (aktif)':''}</td></tr>`).join('');
+}
+function updateSisa(){
+  const n = Math.max(1, parseInt($('takeN').value) || 1);
+  $('sisa').textContent = Math.max(0, last.stock - n);
+}
+$('takeN').oninput = updateSisa;
+
+// Ambil data dari Apps Script
+async function poll(){
+  try{
+    const t0 = performance.now();
+    const r = await fetch(APPS_SCRIPT_URL + '?action=state');
+    const s = await r.json();
+    const rtt = performance.now() - t0;
+    s.delayMs = (s.ageMs || 0) + rtt / 2;
+    render(s);
+  }catch(err){
+    setBox('espBox', false); $('espText').textContent = 'Gagal ambil data';
+    $('espSub').textContent = 'Cek URL Apps Script di pengaturan (harus berakhiran /exec)';
+  }
+}
+poll(); setInterval(poll, POLL_MS);
+
+$('product').onchange = () => fetch(APPS_SCRIPT_URL + '?action=product&productKey=' + $('product').value);
+$('btnTare').onclick = () => {
+  if (confirm('Pastikan rak KOSONG. Lanjut tare?'))
+    fetch(APPS_SCRIPT_URL + '?action=tare').then(() => alert('Perintah tare dikirim. ESP32 akan menjalankannya dalam beberapa detik.'));
+};
+
+/* ---------- Webcam ---------- */
+let stream = null;
+async function listCams(){
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  const prev = $('camSelect').value;
+  $('camSelect').innerHTML = devs.map((d,i)=>`<option value="${d.deviceId}">${d.label || 'Kamera '+(i+1)}</option>`).join('');
+  if (prev) $('camSelect').value = prev;
+}
+async function startCam(){
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    $('camMsg').hidden = false;
+    $('camMsg').textContent = 'Browser memblokir kamera. Pastikan alamat web diawali https:// (bukan http://).';
+    return;
+  }
+  try{
+    if (stream) stream.getTracks().forEach(t=>t.stop());
+    const id = $('camSelect').value;
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: id ? {deviceId:{exact:id}, width:{ideal:1280}, height:{ideal:720}} : {width:{ideal:1280}, height:{ideal:720}},
+      audio: false
+    });
+    $('video').srcObject = stream;
+    $('camMsg').hidden = true; $('stamp').hidden = false; $('btnSnap').disabled = false;
+    $('btnCam').textContent = 'Matikan kamera';
+    await listCams();
+    const cur = stream.getVideoTracks()[0].getSettings().deviceId;
+    if (cur) $('camSelect').value = cur;
+  }catch(err){
+    const m = {
+      NotAllowedError:'Izin kamera ditolak. Klik ikon gembok di address bar → Camera → Allow, lalu muat ulang halaman. Cek juga Windows Settings → Privacy & security → Camera.',
+      NotFoundError:'Kamera tidak ditemukan. Cek kabel USB webcam.',
+      NotReadableError:'Kamera sedang dipakai aplikasi lain (Zoom/Teams/Camera). Tutup dulu lalu coba lagi.',
+      OverconstrainedError:'Kamera yang dipilih tidak mendukung resolusi ini. Pilih kamera lain.'
+    };
+    $('camMsg').hidden = false; $('camMsg').textContent = m[err.name] || ('Gagal membuka kamera: ' + err.message);
+  }
+}
+function stopCam(){
+  if (stream) stream.getTracks().forEach(t=>t.stop());
+  stream = null; $('video').srcObject = null;
+  $('camMsg').hidden = false; $('camMsg').textContent = 'Kamera dimatikan.';
+  $('stamp').hidden = true; $('btnSnap').disabled = true; $('btnCam').textContent = 'Nyalakan kamera';
+}
+$('btnCam').onclick = () => stream ? stopCam() : startCam();
+$('camSelect').onchange = () => { if (stream) startCam(); };
+$('btnSnap').onclick = () => {
+  const v = $('video'), c = document.createElement('canvas');
+  c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v,0,0);
+  const a = document.createElement('a'); a.href = c.toDataURL('image/jpeg',0.92);
+  a.download = 'rak-' + new Date().toISOString().replace(/[:.]/g,'-') + '.jpg'; a.click();
+};
+listCams().catch(()=>{});
+setInterval(() => { const t = new Date().toLocaleTimeString('id-ID'); $('clock').textContent = t; $('stamp').textContent = t; }, 1000);
+</script>
+</body>
+</html>
